@@ -1,0 +1,21 @@
+{
+  "name": "forkbound",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A search that forks itself: backtracking search whose frontier nodes are full machine states, forked instead of re-derived.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/",
+    "gen": "node src/cli.ts gen",
+    "search": "node src/cli.ts search",
+    "restart": "node src/cli.ts restart",
+    "check": "node src/cli.ts check"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.0.2"
+  }
+}
