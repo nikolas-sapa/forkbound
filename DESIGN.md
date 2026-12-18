@@ -53,7 +53,32 @@ Zero imports from the engine; re-implements DIMACS parsing from scratch so an en
 
 One JSONL line per universe, `forkbound-receipt/1` (forkatlas receipts style): `runId, arm, instanceSha256, seed, frontierWidth, branchId, frontierNodeId, frontierDepth, prefix, sandboxId, startMs, endMs, wallMs, computeMs, rederiveMs, forkCopyMs, stats{nodes,props,conflicts,decisionsTaken}, result(sat|unsat|timeout|claim-lost|invalid), certificateSha256, verified, simulated`. Validated on write; a `sat` line must carry `verified: true`. On Boat, `simulated: false` and `sandboxId` is a real `bx_*`.
 
-## 7. Live-spike design (NOT yet executed — gate below)
+## 7. Local calibration (2026-12-18, Apple M3 / 16 GB / macOS 27.0.1 / Node v26.11.1)
+
+All numbers below are **measured locally** by `node scripts/calibrate.ts` (outputs in `runs/calibration/*.tsv|json`, gitignored; instances regenerated deterministically from the seeds shown). They are clearly separated from the pending Boat measurements, which do not exist yet.
+
+### Single-node solve, frontier build, state size
+
+| n | α | m | single-node solve (2M-step cap) | state file/node | serialize | deserialize (resume) | rederive (prefix) | rederive × resume |
+|---|---|---|---|---|---|---|---|---|
+| 100 | 4.1 | 410 | open (2M steps, 3.7 s) | 10.3 KB | 0.04–0.29 ms | 0.07–0.11 ms | 0.06–0.19 ms | 0.86–1.74× |
+| 150 | 4.1 | 615 | open (2M steps, 5.0 s) | 16.0 KB | 0.06–0.07 ms | 0.09 ms | 0.08–0.23 ms | 0.86–2.43× |
+| 200 | 4.1 | 820 | open (2M steps, 6.7 s) | 21.8 KB | 0.08 ms | 0.12 ms | 0.11–0.17 ms | 0.94–1.49× |
+| 250 | 4.1 | 1025 | open (2M steps, 8.3 s) | 27.6 KB | 0.09–0.11 ms | 0.14 ms | 0.13 ms | 0.88–0.89× |
+| 500 | 4.1 | 2146 | — (not run to cap) | 59.0 KB | 3.1 ms | 0.40 ms | 0.42 ms | 1.06× |
+| 1000 | 4.1 | 4260 | — (not run to cap) | 120.5 KB | 1.5 ms | 0.71 ms | 0.62 ms | 0.88× |
+
+No single-node solve at α=4.1 completed within 2M steps for any n ≥ 100 (plain DPLL, chronological backtracking — node counts grow steeply: n=60 instances solve in ~20–40k nodes, n=80 in ~10⁵–3×10⁶, n=120 exceeds 1.5×10⁶ on every seed tried). JSON state files do **not** bloat badly: 10–28 KB at the target n range, 120 KB even at n=1000 — so the compact serialization contingency was **not** triggered (forkbound-frontier/1 stays, still byte-stable and resumable).
+
+### Honest negative result: re-derivation is NOT 5–10× slower — it is roughly free
+
+The calibration goal was to find the n where re-derivation from the prefix is ≥5–10× slower than resuming the carried state. **We could not find one, and we believe none exists for this engine at any reachable scale.** Reason: `rederiveState()` costs O(m + depth) — rebuild watch tables (fast, single pass) plus depth forced propagations — and `deserializeState()` also costs O(state size) ≈ O(m). The constants are comparable (JSON.parse is native; the re-derivation loops are JS but m is small). Measured ratios: 0.86–2.43× across n=100–1000, never approaching 5×.
+
+Consequence for the thesis (stated plainly): for **derivable** search state — state that is a pure function of (CNF, prefix) — fork-mid-search cannot win on re-derivation savings, because re-derivation is nearly free. The fork arm's remaining live costs (fork start-to-ready, seconds per docs) are strictly larger than the restart arm's re-derivation cost. **The state-carry advantage must come from state that cannot be re-derived from the prefix** — e.g., CDCL learned clauses (derived from global conflict analysis across the whole run, not from any prefix), phase/activity heuristics, or Boat-level environment state (installed packages, caches, agent conversation memory — docs.boat.dev/integrated-agents/conversations). The current DPLL learns nothing; that is the identified mechanism and the natural next step, stated here before any live measurement.
+
+What the local sim DOES establish (all test-enforced): fork-resume and prefix-re-derivation run provably identical searches (byte-identical decision sequences, verdicts, certificates); the frontier machinery, claims, races, verification and receipts all work end-to-end; and the state files are small enough to ride along any fork for free.
+
+## 8. Live-spike design (NOT yet executed — gate below)
 
 **Gate:** the Boat account is blocked (`subscription_required`). Nothing creates, starts, forks or resumes a sandbox until the subscription is active. The live driver (`src/boat.ts`) enforces this with `assertLiveGate()`: it throws unless `FORKBOUND_LIVE=1` **and** a read-only `boat limits` confirms the account. Tests never set the flag. Read-only `boat --help` / `boat limits` are the only Boat commands this phase may run.
 
@@ -90,14 +115,14 @@ Pacing rules encoded in `planRunMatrix()` (pure, unit-tested): at most 8 forks/w
 8. [ ] Kill criteria (any one triggers teardown): no verified certificate from either arm within TTL; fork overhead ≥ re-derivation time (thesis falsified — report the falsification); start-limit errors not resolvable by pacing; any sandbox billing anomaly.
 9. [ ] Tear down all sandboxes; `boat limits` to confirm zero concurrency.
 
-## 8. Determinism and honesty invariants
+## 9. Determinism and honesty invariants
 
 - Same (instance bytes, seed, width) ⇒ byte-identical frontier files, identical per-node verdicts and certificates across arms and across runs (test-enforced).
 - Branching is a pure function of the assignment set (no consuming rng in the search loop) — the property that makes fork-resume and re-derivation run the same search.
 - The checker shares no code with the engine; all published certificates pass it.
 - No fabricated numbers: every Boat number in this document is from the cited doc pages fetched 2026-12-18; every local number is reproducible from the committed fixtures and commands. Local numbers are labeled local; the fork-vs-restart wall-clock claim is only made after the live spike.
 
-## 9. Scope boundaries
+## 10. Scope boundaries
 
 Program search, not agent search (no LLM in the loop — zero token cost, clean measurement, stated in README). One problem family measured (3-SAT); Ramsey family wired but unmeasured. Certificate hunting only — no UNSAT proofs of whole instances. Fork overhead on Boat is measured (start-to-ready time from receipts), not assumed from docs ("ready in a few seconds" is the docs' claim, our receipt is ours).
 
