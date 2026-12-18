@@ -6,7 +6,7 @@ Beats (5 shots, timed to the actual harness):
 
 | # | time | shot | on screen | audio/caption line |
 |---|---|---|---|---|
-| 1 | 0:00–0:03 | the machine | terminal: `node src/cli.ts bench --instance … --width 8` starting; the frontier line appears | "one search. eight universes. one command." |
+| 1 | 0:00–0:03 | the machine | terminal: `node src/cli.ts bench --instance … --width 8 --park-steps 16000` starting (CDCL, deep handoffs — learned clauses ride along); the frontier line appears | "one search. eight parked snapshots. one command." |
 | 2 | 0:03–0:08 | the fork tree | ASCII/tree render of the frontier: root node splitting, 8 branches lighting up one by one as universes claim nodes (`claims/f*.claim` appearing) | "the machine forks mid-search — every universe gets the full state, not a copy of a prompt." |
 | 3 | 0:08–0:13 | the race | receipts.jsonl lines streaming in live: `fork-u3 … result=unsat`, `fork-u0 … result=sat` — the winner stamped | "same seed, same bytes, every run. no LLM in the loop — the search is the search." |
 | 4 | 0:13–0:18 | the money shot | the checker run: `node src/cli.ts check … --sha256 …` → **`VERIFIED: all N clauses satisfied by M assigned variables`** — zoom/hit that line | "the certificate is checked by code that never saw the search. it says verified, or nothing counts." |

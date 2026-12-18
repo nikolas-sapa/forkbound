@@ -54,11 +54,13 @@ async function main(): Promise<number> {
         return 2;
       }
       const text = readFileSync(instance, 'utf8');
+      const parkSteps = arg(['--park-steps']);
       const cfg: RunConfig = {
         frontierWidth: Number(arg(['--width'], '4')),
         concurrency: Number(arg(['--concurrency'], '4')),
         maxSteps: Number(arg(['--max-steps'], '200000')),
         seed: Number(arg(['--seed'], '7')),
+        ...(parkSteps !== undefined ? { parkEverySteps: Number(parkSteps) } : {}),
       };
       const outDir = arg(['-o', '--out'], 'runs/bench') as string;
       const which = cmd === 'bench' ? ['fork', 'restart'] : [cmd === 'search' ? 'fork' : 'restart'];

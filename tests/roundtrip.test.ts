@@ -71,19 +71,36 @@ test('watch tables and clause order survive the round trip', () => {
   assert.notDeepEqual(back.cnf.clauses, cnf.clauses, 'watch scheme must have mutated clause order — the carried state is not the pristine CNF');
 });
 
-test('re-derivation from the prefix lands on an equivalent frontier', () => {
+test('re-derivation from the prefix: same decisions, weaker propagation, NO learned clauses', () => {
   const cnf = parseDimacs(instance(30, 4.2, 44));
   const st = newSearch(cnf, 12);
   run(st, 9);
   assert.ok(st.decisions.length > 0, 'need a decision prefix');
   const derived = rederiveState(cnf, 12, st.decisions, 10000);
-  assert.deepEqual(derived.decisions, st.decisions);
-  assert.deepEqual(derived.assign, st.assign, 'same prefix => same forced assignment');
-  assert.deepEqual(derived.trail, st.trail, 'same prefix => same propagated trail');
-  // the derived state must continue to the same verdict
+  assert.deepEqual(derived.decisions, st.decisions, 'same prefix => same forced decisions');
+  // CDCL asymmetry under test: the carried state's learned clauses make its
+  // propagation stronger, so the re-derived assignment is a SUBSET (same
+  // values where assigned, more unassigned vars).
+  for (let v = 0; v < cnf.n; v++) {
+    if (derived.assign[v] !== 0) {
+      assert.equal(derived.assign[v], st.assign[v], `var ${v + 1} must agree where both assigned`);
+    }
+  }
+  // the re-derived state carries NO learned clauses — that is the point
+  assert.equal(derived.cnf.clauses.length, derived.numOriginal, 'no learned clauses after re-derivation');
+  assert.equal(derived.stats.learned, 0);
+  // both continue to the same final verdict
   const refStatus = run(st, 100000);
   const derivedStatus = run(derived, 100000);
   assert.equal(derivedStatus, refStatus);
+  if (refStatus === 'sat' && derivedStatus === 'sat') {
+    for (const c of cnf.clauses) {
+      const satA = c.some((l) => (st.model as number[]).includes(l));
+      const satB = c.some((l) => (derived.model as number[]).includes(l));
+      assert.ok(satA, 'carried-state model must satisfy every clause');
+      assert.ok(satB, 're-derived model must satisfy every clause');
+    }
+  }
 });
 
 test('rng state travels in the state — resume stays in lockstep with an uninterrupted run', () => {

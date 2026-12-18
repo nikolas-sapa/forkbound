@@ -44,11 +44,40 @@ import { fnv1a } from './rng.ts';
 export interface RunConfig {
   /** number of open frontier states to collect before forking */
   frontierWidth: number;
+  /** if set: park a snapshot every `parkEverySteps` search steps along the
+   *  parent trajectory (deep handoffs, learned DB carried) instead of the
+   *  breadth-first decision-frontier split */
+  parkEverySteps?: number;
   /** universes per fork wave (Boat run matrix caps concurrency <= 8) */
   concurrency: number;
   /** step budget per universe */
   maxSteps: number;
   seed: number;
+}
+
+/**
+ * Trajectory-park variant: instead of parking at decision-frontier breadth,
+ * run the parent search and park a full state snapshot every `parkEvery`
+ * search steps, until `width` snapshots exist. This measures the REAL carry:
+ * each snapshot carries everything learned up to that point (VSIDS
+ * activities, learned-clause DB), and the restart arm re-derives the same
+ * prefix without it.
+ */
+export function buildFrontierTrajectory(cnf: Cnf, seed: number, width: number, parkEvery: number, maxSteps: number): { parked: { nodeId: string; state: SearchState }[]; parentSteps: number } {
+  const st = newSearch(cnf, seed);
+  const parked: { nodeId: string; state: SearchState }[] = [];
+  let steps = 0;
+  while (parked.length < width && steps < maxSteps) {
+    // advance until the next park point or terminal
+    if (st.status !== 'open') break;
+    step(st);
+    steps++;
+    if (steps % parkEvery === 0) {
+      parked.push({ nodeId: `t${parked.length}`, state: cloneState(st) });
+    }
+  }
+  void maxSteps;
+  return { parked, parentSteps: steps };
 }
 
 export interface ArmResult {
@@ -99,10 +128,10 @@ export function buildFrontier(cnf: Cnf, seed: number, width: number, maxSteps: n
       parentSteps++;
       if (st.status !== 'open') break;
       if (st.decisions.length > before) {
-        // decision taken and propagated: `st` is the "+" child (restricted to
-        // its subtree); build the "-" sibling as an independent state.
+        // decision taken and propagated: `st` is the "+" child; build the
+        // "-" sibling (same state, opposite polarity forced) as an
+        // independent universe state.
         const lit = st.decisions[st.decisions.length - 1];
-        st.flipped[st.flipped.length - 1] = true;
         const sib = beforeDecision(st);
         forceDecision(sib, -lit);
         propagate(sib, sib.trailLim.length);
@@ -147,7 +176,6 @@ function beforeDecision(st: SearchState): SearchState {
   copy.trail.length = lim;
   copy.trailLim.pop();
   copy.decisions.pop();
-  copy.flipped.pop();
   copy.queue.length = copy.qhead = 0;
   copy.stats.nodes--;
   copy.stats.decisionsTaken--;
@@ -158,7 +186,6 @@ function beforeDecision(st: SearchState): SearchState {
 function forceDecision(st: SearchState, lit: number): void {
   st.trailLim.push(st.trail.length);
   st.decisions.push(lit);
-  st.flipped.push(true); // pre-flipped: this universe owns exactly this subtree
   st.stats.nodes++;
   st.stats.decisionsTaken++;
   st.assign[Math.abs(lit) - 1] = lit > 0 ? 1 : -1;
@@ -304,7 +331,7 @@ function baseReceipt(
     computeMs: Math.max(0, Math.round(wall - rederiveMs - forkCopyMs)),
     rederiveMs: Math.round(rederiveMs),
     forkCopyMs: Math.round(forkCopyMs),
-    stats: { nodes: 0, props: 0, conflicts: 0, decisionsTaken: 0 },
+    stats: { nodes: 0, props: 0, learned: 0, deleted: 0, decisionsTaken: 0 },
     result,
     certificateSha256: null,
     verified: null,
@@ -343,7 +370,9 @@ export async function runForkArm(
   const instanceSha256 = createHash('sha256').update(cnfText).digest('hex');
   const runId = `fork-${fnv1a(`${instanceSha256}:${cfg.seed}:${cfg.frontierWidth}`)}`;
   mkdirSync(join(outDir, 'frontier'), { recursive: true });
-  const built = buildFrontier(cnf, cfg.seed, cfg.frontierWidth, cfg.maxSteps);
+  const built = cfg.parkEverySteps !== undefined
+    ? (() => { const t = buildFrontierTrajectory(cnf, cfg.seed, cfg.frontierWidth, cfg.parkEverySteps, cfg.maxSteps); return { frontier: t.parked.map((p) => ({ nodeId: p.nodeId, depth: p.state.decisions.length, prefix: [...p.state.decisions], state: p.state })), resolved: [], parentSteps: t.parentSteps }; })()
+    : buildFrontier(cnf, cfg.seed, cfg.frontierWidth, cfg.maxSteps);
   for (const f of built.frontier) {
     const json = serializeState(f.state, f.nodeId, instanceSha256, cfg.seed);
     writeFrontierNode(join(outDir, 'frontier'), JSON.parse(json) as FrontierNode, json);
@@ -373,7 +402,9 @@ export async function runRestartArm(
   const cnf = parseDimacs(cnfText);
   const instanceSha256 = createHash('sha256').update(cnfText).digest('hex');
   const runId = `restart-${fnv1a(`${instanceSha256}:${cfg.seed}:${cfg.frontierWidth}`)}`;
-  const built = buildFrontier(cnf, cfg.seed, cfg.frontierWidth, cfg.maxSteps);
+  const built = cfg.parkEverySteps !== undefined
+    ? (() => { const t = buildFrontierTrajectory(cnf, cfg.seed, cfg.frontierWidth, cfg.parkEverySteps, cfg.maxSteps); return { frontier: t.parked.map((p) => ({ nodeId: p.nodeId, depth: p.state.decisions.length, prefix: [...p.state.decisions], state: p.state })), resolved: [], parentSteps: t.parentSteps }; })()
+    : buildFrontier(cnf, cfg.seed, cfg.frontierWidth, cfg.maxSteps);
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'instance.cnf'), cnfText);
 

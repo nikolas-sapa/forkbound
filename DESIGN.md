@@ -18,20 +18,25 @@ Why not other candidates: factoring/pseudoprime demos leak their answer (theater
 
 ## 2. Search engine (`src/solver.ts`)
 
-Deterministic DPLL, no clause learning, chronological backtracking, two-watched-literal unit propagation. Branching: static Jeroslow–Wang priority with a seeded, non-consuming deterministic jitter (hash of seed+var), ties broken by variable index. **The search loop consumes no randomness**: decision choice is a pure function of the assignment *set* and the CNF — this is load-bearing, because unit propagation is confluent (unique fixpoint set) but watch-list *order* carries machine history; making branching a function of the set (not the order) is what makes a fork-resumed state and a freshly re-derived state provably run the same search. (We found this the hard way: with rng-in-the-loop, per-node work diverged 2,234 vs 15,064 nodes between arms on the demo instance; after the fix, 18,559 vs 18,559, decision sequences identical.)
+**CDCL** (pivoted from the original DPLL — see §7 for the measured reason): two-watched-literal unit propagation, **1UIP conflict analysis** with backjumping, **VSIDS-style activity** heuristic (bump on conflict-analysis use, 0.95 decay per conflict, phase saving), and a **learned-clause database with activity-based deletion** (tombstones; locked clauses and units protected; reduction triggers when active learned clauses exceed the original count). Learned clauses are derivable in principle but re-deriving them means re-doing the search that discovered them — that is the non-derivable state this artifact is about.
+
+Correctness is property-tested against brute force (300 random instances, n=8–13, α=3–5: zero wrong verdicts, zero invalid models; scratch/prop-test.ts) and round-trip-tested (60 interrupted-and-resumed searches produce the identical verdict and model as uninterrupted runs).
+
+Determinism is exact: no consuming rng anywhere; same CNF + same seed ⇒ byte-identical decisions, verdicts and certificates across runs and across a serialize/resume round trip.
 
 Between `step()` calls the state is coherent and serializable — including **mid-propagation**: the pending queue and its head index are part of the state.
 
 ## 3. Frontier state format (`src/state.ts`) — the artifact's core
 
-`forkbound-frontier/1`, JSON, fixed key order (byte-stable). A frontier node carries:
+`forkbound-frontier/2` (v2 added the learned-clause DB, VSIDS activities, saved phases and conflict counters that the DPLL-era v1 did not carry), JSON, fixed key order (byte-stable). A frontier node carries:
 
 - `assign`, `level`, `trail`, `trailLim` — assignment and decision stack
 - `queue`, `qhead` — pending propagation queue (resume mid-propagation)
 - `watches` — the two-watched-literal tables (the pruning state)
 - `clauses` — the state-**owned** clause bodies, in the literal order the watch scheme has swapped them into (this is *not* the pristine CNF; the swap history is search state)
-- `clauseState`, `decisions`, `flipped`, `order`, `stats`, `status`, `model`
-- `prefix` — the decision literals from the root (redundant, carried so ARM-RESTART can re-derive and we can measure the re-derivation cost against the fork's free carry)
+- learned-clause DB: the learned clause bodies (in id order, tombstones included), per-clause activity, plus per-var VSIDS activities, saved phases and conflict counters
+- `decisions`, `reason` map, `stats`, `status`, `model`
+- `prefix` — the decision literals on the current path (redundant, carried so ARM-RESTART can re-derive the assignment; note that with CDCL the re-derived assignment is a strict SUBSET of the carried one, because the carried learned clauses propagate more — that asymmetry is the mechanism under test)
 
 Writes are atomic (tmp + rename), so a sandbox that dies at any moment leaves a loadable newest state — this is what makes "stop at any moment" safe, and why the Boat protocol stops the sandbox **before** forking (a fork of a *stopped* sandbox has everything; a fork of a *running* one uses the last background snapshot, taken each minute, and can miss the last minute of writes — docs.boat.dev/snapshots/resume-and-fork).
 
@@ -39,9 +44,11 @@ Writes are atomic (tmp + rename), so a sandbox that dies at any moment leaves a 
 
 **Parent phase (identical, deterministic):** expand breadth-first; each split takes a decision, propagates it, and parks the sibling polarity as a second full state; terminal nodes are resolved and recorded. Stop when exactly `frontierWidth` (W) open states exist. All W states are written atomically to `frontier/`. Forced frontier decisions are **pre-flipped**, so each universe explores exactly its own subtree — universe-UNSAT means subtree-UNSAT, never instance-UNSAT (documented in the receipt semantics).
 
-**ARM-FORK (local sim):** "fork" = copying the parent directory (frontier states + instance) into k branch directories, simulating `boat fork` copying the disk. Copy time is measured as `forkCopyMs` — the local stand-in for the fork overhead. Each universe atomically claims one node (`O_EXCL` claim file — the race protocol that would work across processes on one disk), deserializes the **full state from its own disk copy**, and searches to completion. On Boat, the copy is replaced by `boat fork` of the stopped parent (docs say fork inherits the whole disk) and the claim is replaced by a per-fork index passed via the fork's env (forks accept their own env vars — docs.boat.dev/snapshots/resume-and-fork).
+**ARM-FORK (local sim):** "fork" = copying the parent directory (frontier states + instance) into k branch directories, simulating `boat fork` copying the disk. Copy time is measured as `forkCopyMs` — the local stand-in for the fork overhead. Each universe atomically claims one node (`O_EXCL` claim file — the race protocol that would work across processes on one disk), deserializes the **full state from its own disk copy** — learned clauses included — and searches to completion. On Boat, the copy is replaced by `boat fork` of the stopped parent (docs say fork inherits the whole disk) and the claim is replaced by a per-fork index passed via the fork's env (forks accept their own env vars — docs.boat.dev/snapshots/resume-and-fork).
 
-**ARM-RESTART:** fresh directory per universe containing ONLY the instance file. The universe re-derives its state from the prefix: force each decision, propagate from an empty queue, rebuild watch tables from scratch — then searches to completion. Its `rederiveMs` is exactly the work a fresh sandbox pays and a fork inherits for free. Tests enforce that a restart universe's disk contains no carried state and that both arms reach identical verdicts and byte-identical certificates per node.
+**ARM-RESTART:** fresh directory per universe containing ONLY the instance file. The universe re-derives its state from the prefix: force each decision, propagate from an empty queue, rebuild watch tables from scratch — **and starts with an empty learned-clause DB**. That drop is the mechanism under test: the fork universe inherits everything the parent learned; the restart universe must re-learn by re-doing the search. With CDCL the two arms legitimately diverge (different searches, different certificates); what must hold — and is test-enforced — is that both reach verified verdicts, and the restart arm verifiably starts with zero learned clauses.
+
+**Two frontier protocols** (`src/controller.ts`): the breadth-first **decision-frontier split** (park both polarities at decision boundaries until W states exist — the fork-at-decision-points story) and the **trajectory-park protocol** (`--park-steps`: snapshot the parent search every K steps — deep handoffs where the learned DB has real content). The shallow split carries almost nothing (measured: at width 8 the parked states hold ~0 learned clauses); the trajectory protocol is the honest CDCL carry measurement.
 
 **Verification:** every SAT result is verified by `src/checker.ts` (see §5) before it counts as the arm's win. Primary metric: wall-clock from arm start to first verified certificate. Secondary: VM-seconds (locally estimated as compute time; on Boat measured from receipt timestamps), and the state-carry tax = fork overhead (`forkCopyMs` locally; fork start-to-ready time on Boat) vs `rederiveMs`.
 
@@ -70,13 +77,37 @@ All numbers below are **measured locally** by `node scripts/calibrate.ts` (outpu
 
 No single-node solve at α=4.1 completed within 2M steps for any n ≥ 100 (plain DPLL, chronological backtracking — node counts grow steeply: n=60 instances solve in ~20–40k nodes, n=80 in ~10⁵–3×10⁶, n=120 exceeds 1.5×10⁶ on every seed tried). JSON state files do **not** bloat badly: 10–28 KB at the target n range, 120 KB even at n=1000 — so the compact serialization contingency was **not** triggered (forkbound-frontier/1 stays, still byte-stable and resumable).
 
-### Honest negative result: re-derivation is NOT 5–10× slower — it is roughly free
+### The DPLL-era negative result (what forced the CDCL pivot)
 
 The calibration goal was to find the n where re-derivation from the prefix is ≥5–10× slower than resuming the carried state. **We could not find one, and we believe none exists for this engine at any reachable scale.** Reason: `rederiveState()` costs O(m + depth) — rebuild watch tables (fast, single pass) plus depth forced propagations — and `deserializeState()` also costs O(state size) ≈ O(m). The constants are comparable (JSON.parse is native; the re-derivation loops are JS but m is small). Measured ratios: 0.86–2.43× across n=100–1000, never approaching 5×.
 
 Consequence for the thesis (stated plainly): for **derivable** search state — state that is a pure function of (CNF, prefix) — fork-mid-search cannot win on re-derivation savings, because re-derivation is nearly free. The fork arm's remaining live costs (fork start-to-ready, seconds per docs) are strictly larger than the restart arm's re-derivation cost. **The state-carry advantage must come from state that cannot be re-derived from the prefix** — e.g., CDCL learned clauses (derived from global conflict analysis across the whole run, not from any prefix), phase/activity heuristics, or Boat-level environment state (installed packages, caches, agent conversation memory — docs.boat.dev/integrated-agents/conversations). The current DPLL learns nothing; that is the identified mechanism and the natural next step, stated here before any live measurement.
 
 What the local sim DOES establish (all test-enforced): fork-resume and prefix-re-derivation run provably identical searches (byte-identical decision sequences, verdicts, certificates); the frontier machinery, claims, races, verification and receipts all work end-to-end; and the state files are small enough to ride along any fork for free.
+
+### CDCL calibration (same machine; `node scripts/calibrate.ts`, outputs `runs/calibration-v2.tsv`)
+
+The engine was pivoted to CDCL precisely because of the negative result above. The measurement: run the parent search to a handoff point, then compare continuing from the **carried state** (learned-clause DB + VSIDS state included) against **re-deriving from the prefix** (fresh state, learned DB deliberately dropped — the mechanism under test), at increasing handoff depth:
+
+| n | handoff (steps) | learned clauses carried | state size | fork ms | restart ms | rederive ms | fork/restart |
+|---|---|---|---|---|---|---|---|
+| 100 | 1,000 | 64 | 20.9 KB | 486 | 471 | 0.2 | 1.03 |
+| 100 | 4,000 | 463 | 50.8 KB | 462 | 470 | 0.1 | 0.98 |
+| 100 | 16,000 | 1,993 | 171.7 KB | 453 | 470 | 0.1 | 0.96 |
+| 100 | 64,000 | 9,336 | 755.7 KB | 396 | 500 | 0.0 | **0.79** |
+| 150 | 1,000 | 42 | 28.2 KB | 3,285 | 3,116 | 0.0 | 1.05 |
+| 150 | 4,000 | 294 | 54.5 KB | 2,960 | 2,999 | 0.0 | 0.99 |
+| 150 | 16,000 | 1,858 | 205.9 KB | 3,567 | 3,231 | 0.0 | 1.10 |
+| 150 | 64,000 | 8,463 | 889.8 KB | 3,159 | 3,007 | 0.0 | 1.05 |
+| 150 | 256,000 | 35,278 | 3,729.3 KB | 2,896 | 3,087 | 0.1 | 0.94 |
+
+Honest reading:
+
+1. **The carry advantage exists but is small and noisy: 0.79–1.10×**, with no clean scaling in the amount of carried learning (35k carried clauses at n=150 buys ~6%, 9k at n=100 buys ~21% once). The restart arm re-learns cheaply: on these instances, re-doing the search that produced the learned clauses costs about as much as the remaining search either way.
+2. **State size is the real carry cost at deep handoffs**: the learned DB dominates — 3.7 MB at 256k steps (n=150). Serialization stays cheap (10.5 ms) relative to search time (seconds), so carrying remains practical; but it is no longer "free" in any meaningful sense at scale.
+3. **On Boat the arithmetic gets harder for the fork arm, not easier**: fork pays machine start-to-ready (seconds, per docs.boat.dev/snapshots/resume-and-fork) while the restart arm's re-derivation measures ~0.1 ms. For fork-mid-search to win on wall-clock, the carried state must save MORE than the fork startup — i.e., re-derivation must be genuinely expensive, which on this problem family it is not at any n we can reach locally.
+
+Net: the honest local evidence says the fork-mid-search thesis is **at parity on derivable-plus-learnable search state** — the mechanism is real (tested), the advantage is not demonstrated. The live spike can only move this by measuring real fork latency; the artifact publishes whatever it measures.
 
 ## 8. Live-spike design (NOT yet executed — gate below)
 

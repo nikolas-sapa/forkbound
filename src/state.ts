@@ -1,25 +1,29 @@
 /**
  * Frontier state files: the serialized, fully resumable search state.
  *
- * A frontier node is NOT an assignment prefix. It is the complete search
- * state at a decision frontier: trail, levels, pending propagation queue with
- * head index, two-watched-literal tables, per-clause state (including the
- * clause literal order the watch scheme mutates), branching order, PRNG state
- * and counters. A machine that reads this file continues the exact search an
- * interrupted machine would have continued — byte-for-byte.
+ * A frontier node carries the complete search state: assignment trail,
+ * decision levels, pending propagation queue with head index, the
+ * two-watched-literal tables, the learned-clause database with per-clause
+ * activity, VSIDS activities, saved phases, and counters. A machine that
+ * reads this file continues the exact search an interrupted machine would
+ * have continued — byte-for-byte.
  *
- * Format: forkbound-frontier/1 (JSON, fixed key order for byte-stable
- * round trips). The branch prefix (`decisions`) is carried redundantly so an
- * ARM-RESTART universe can re-derive the state from scratch and we can
- * measure the re-derivation cost against the fork's free carry.
+ * Format: forkbound-frontier/2 (JSON, fixed key order for byte-stable
+ * round trips). Version 2 added the learned-clause DB and VSIDS state that
+ * version 1 (DPLL engine) did not have.
+ *
+ * The RESTART arm deliberately drops the learned-clause DB (rederiveState):
+ * learned clauses are derivable in principle but re-deriving them means
+ * re-doing the search that discovered them. Dropping them is the mechanism
+ * under test — see DESIGN.md.
  */
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { Cnf } from './cnf.ts';
-import { type SearchState, type Status, newSearch, cloneState, propagate } from './solver.ts';
+import { type SearchState, newSearch, propagate } from './solver.ts';
 
-export const FRONTIER_FORMAT = 'forkbound-frontier/1';
+export const FRONTIER_FORMAT = 'forkbound-frontier/2';
 
 export interface FrontierNode {
   format: typeof FRONTIER_FORMAT;
@@ -32,7 +36,7 @@ export interface FrontierNode {
   depth: number;
   /** full resumable search state */
   state: SerializedState;
-  createdAt: number;
+  createdAt: number; // deliberately not wall-clock: byte-stable serialization
 }
 
 interface SerializedState {
@@ -40,16 +44,20 @@ interface SerializedState {
   level: number[];
   trail: number[];
   trailLim: number[];
-  clauses: number[][]; // state-owned clause bodies (watch-order mutated)
+  clauses: number[][]; // state-owned clause bodies (learned clauses included, in id order)
+  numOriginal: number;
   watches: number[][];
-  clauseState: number[];
+  clauseDeleted: boolean[];
   queue: number[];
   qhead: number;
   decisions: number[];
-  flipped: boolean[];
-  order: number[];
+  activities: number[];
+  learnedActs: number[];
+  phase: number[];
+  reason: (number | null)[];
+  conflicts: number;
   stats: SearchState['stats'];
-  status: Status;
+  status: SearchState['status'];
   model: number[] | null;
 }
 
@@ -67,18 +75,22 @@ export function serializeState(st: SearchState, nodeId: string, instanceSha256: 
       trail: [...st.trail],
       trailLim: [...st.trailLim],
       clauses: st.cnf.clauses.map((c) => [...c]),
+      numOriginal: st.numOriginal,
       watches: st.watches.map((w) => [...w]),
-      clauseState: [...st.clauseState],
+      clauseDeleted: [...st.clauseDeleted],
       queue: [...st.queue],
       qhead: st.qhead,
       decisions: [...st.decisions],
-      flipped: [...st.flipped],
-      order: [...st.order],
+      activities: [...st.activities],
+      learnedActs: [...st.learnedActs],
+      phase: [...st.phase],
+      reason: [...st.reason],
+      conflicts: st.conflicts,
       stats: { ...st.stats },
       status: st.status,
       model: st.model ? [...st.model] : null,
     },
-    createdAt: 0, // deliberately not wall-clock: byte-stable serialization
+    createdAt: 0,
   };
   return JSON.stringify(node);
 }
@@ -89,38 +101,34 @@ export function deserializeState(json: string, cnf: Cnf): SearchState {
     throw new Error(`bad frontier format: ${node.format}`);
   }
   const s = node.state;
-  // Reconstruct the state with its OWN clause order (not the pristine CNF).
-  const owned: Cnf = { n: cnf.n, clauses: s.clauses.map((c) => [...c]) };
   return {
-    cnf: owned,
+    cnf: { n: cnf.n, clauses: s.clauses.map((c) => [...c]) },
     assign: [...s.assign],
     level: [...s.level],
     trail: [...s.trail],
     trailLim: [...s.trailLim],
     watches: s.watches.map((w) => [...w]),
-    clauseState: [...s.clauseState],
+    clauseDeleted: [...s.clauseDeleted],
     queue: [...s.queue],
     qhead: s.qhead,
     decisions: [...s.decisions],
-    flipped: [...s.flipped],
-    order: [...s.order],
+    activities: [...s.activities],
+    learnedActs: [...s.learnedActs],
+    phase: [...s.phase],
+    reason: [...s.reason],
+    conflicts: s.conflicts,
+    numOriginal: s.numOriginal,
     stats: { ...s.stats },
     status: s.status,
     model: s.model ? [...s.model] : null,
   };
 }
 
-/** SHA-256 of a frontier file — used for the determinism receipt. */
+/** SHA-256 hex of a frontier file's content — determinism receipts. */
 export function frontierSha256(json: string): string {
   return createHash('sha256').update(json).digest('hex');
 }
 
-/**
- * Write a frontier node atomically: tmp file + rename, so a machine dying
- * mid-write never leaves a partial state file behind. This is what makes
- * "sandbox stops at any moment" safe: the newest complete state on disk is
- * always loadable.
- */
 export function writeFrontierNode(dir: string, node: FrontierNode, json: string): string {
   mkdirSync(dir, { recursive: true });
   const finalPath = join(dir, `${node.nodeId}.frontier.json`);
@@ -140,26 +148,18 @@ export function frontierNodeExists(dir: string, nodeId: string): boolean {
 
 /**
  * Re-derive a search state from scratch, the way a fresh sandbox must:
- * start from a virgin state and force the decision prefix, propagating each
- * decision from an empty queue and rebuilding watch tables by scanning all
- * clauses. Returns the derived state — it should be search-equivalent to the
- * checkpointed one (same frontier), but every byte of propagation work is
- * recomputed. This function is what ARM-RESTART pays and ARM-FORK skips.
+ * start from a virgin state and force the decision prefix. The learned-clause
+ * database is deliberately NOT carried — that is the mechanism under test
+ * (the fork arm's carried state includes everything learned so far; a fresh
+ * sandbox must re-derive it by re-doing the search, which the restart arm
+ * does not do). Also propagates each forced decision.
  */
 export function rederiveState(cnf: Cnf, seed: number, prefix: number[], maxSteps: number): SearchState {
+  void maxSteps; // the forcing loop is bounded by the prefix length, not steps
   const st = newSearch(cnf, seed);
   for (const lit of prefix) {
-    // force the decision exactly as the frontier builder did: pushed as a
-    // decision level, propagated from an empty queue, and marked PRE-FLIPPED
-    // so this universe explores exactly its own subtree — the same space the
-    // fork arm's carried state explores. Without pre-flipping, a restart
-    // universe could flip a prefix decision and wander into sibling
-    // subtrees, making the two arms incomparable.
     st.trailLim.push(st.trail.length);
     st.decisions.push(lit);
-    st.flipped.push(true);
-    st.stats.nodes++;
-    st.stats.decisionsTaken++;
     st.assign[Math.abs(lit) - 1] = lit > 0 ? 1 : -1;
     st.level[Math.abs(lit) - 1] = st.trailLim.length;
     st.trail.push(lit);
@@ -169,11 +169,5 @@ export function rederiveState(cnf: Cnf, seed: number, prefix: number[], maxSteps
       throw new Error(`re-derivation hit a conflict at prefix depth ${st.decisions.length} — prefix is inconsistent`);
     }
   }
-  void maxSteps;
   return st;
-}
-
-/** Convenience for tests and callers that want an independent copy. */
-export function copyOf(st: SearchState): SearchState {
-  return cloneState(st);
 }

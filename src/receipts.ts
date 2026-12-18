@@ -28,7 +28,7 @@ export interface RunReceipt {
   /** ms spent copying state (fork arm local sim; 0 for restart) */
   forkCopyMs: number;
   /** propagation/decision counters carried in the state */
-  stats: { nodes: number; props: number; conflicts: number; decisionsTaken: number };
+  stats: { nodes: number; props: number; learned: number; deleted: number; decisionsTaken: number };
   result: 'sat' | 'unsat' | 'timeout' | 'claim-lost' | 'invalid';
   /** sha256 of the certificate file, when result === 'sat' */
   certificateSha256: string | null;

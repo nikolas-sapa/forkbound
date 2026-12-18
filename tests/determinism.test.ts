@@ -78,7 +78,7 @@ test('JSONL receipts file: parseable, schema-valid, complete fields', async () =
     assert.ok(['sat', 'unsat', 'timeout', 'claim-lost', 'invalid'].includes(r.result));
     assert.equal(typeof r.simulated, 'boolean');
     assert.equal(Array.isArray(r.prefix), true);
-    assert.deepEqual(Object.keys(r.stats).sort(), ['conflicts', 'decisionsTaken', 'nodes', 'props']);
+    assert.deepEqual(Object.keys(r.stats).sort(), ['decisionsTaken', 'deleted', 'learned', 'nodes', 'props']);
     seenArms.add(r.arm);
   }
   assert.deepEqual([...seenArms].sort(), ['fork', 'restart']);
