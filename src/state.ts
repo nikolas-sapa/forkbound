@@ -21,7 +21,7 @@ import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from '
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { Cnf } from './cnf.ts';
-import { type SearchState, newSearch, propagate } from './solver.ts';
+import { type SearchState, newSearch, propagate, resolveConflict } from './solver.ts';
 
 export const FRONTIER_FORMAT = 'forkbound-frontier/2';
 
@@ -149,15 +149,27 @@ export function frontierNodeExists(dir: string, nodeId: string): boolean {
 /**
  * Re-derive a search state from scratch, the way a fresh sandbox must:
  * start from a virgin state and force the decision prefix. The learned-clause
- * database is deliberately NOT carried — that is the mechanism under test
- * (the fork arm's carried state includes everything learned so far; a fresh
- * sandbox must re-derive it by re-doing the search, which the restart arm
- * does not do). Also propagates each forced decision.
+ * database is deliberately NOT carried — that is the mechanism under test.
+ *
+ * BEST-EFFORT BY NECESSITY (measured live, 2026-12-22): a CDCL decision path
+ * is only consistent together with the learned-clause assertions made along
+ * it. Strip the learned context and the same prefix can hit a DIFFERENT,
+ * earlier conflict under original-clauses-only propagation. When that
+ * happens, the re-derivation resolves the conflict exactly as the search
+ * would (analyze/learn/backjump), DISCARDS the unreachable remainder of the
+ * prefix, and returns the state mid-search — a fresh sandbox re-running from
+ * the prefix would do the same. Returns { state, prefixApplied }.
  */
-export function rederiveState(cnf: Cnf, seed: number, prefix: number[], maxSteps: number): SearchState {
-  void maxSteps; // the forcing loop is bounded by the prefix length, not steps
+export function rederiveState(cnf: Cnf, seed: number, prefix: number[], maxSteps: number): { state: SearchState; prefixApplied: number } {
   const st = newSearch(cnf, seed);
-  for (const lit of prefix) {
+  for (let k = 0; k < prefix.length; k++) {
+    const lit = prefix[k];
+    if (st.assign[Math.abs(lit) - 1] !== 0) {
+      // the weak propagation already assigned this var (agreeing with the
+      // decision or contradicting it) — skip forcing, the decision is moot
+      if ((lit > 0 ? 1 : -1) === st.assign[Math.abs(lit) - 1]) continue;
+      break; // contradicted: the rest of the prefix is unreachable
+    }
     st.trailLim.push(st.trail.length);
     st.decisions.push(lit);
     st.assign[Math.abs(lit) - 1] = lit > 0 ? 1 : -1;
@@ -166,8 +178,11 @@ export function rederiveState(cnf: Cnf, seed: number, prefix: number[], maxSteps
     st.queue.push(lit);
     const c = propagate(st, st.trailLim.length);
     if (c >= 0) {
-      throw new Error(`re-derivation hit a conflict at prefix depth ${st.decisions.length} — prefix is inconsistent`);
+      // the prefix is inconsistent without the learned context: resolve the
+      // conflict the way the search would and stop forcing
+      resolveConflict(st, c);
+      return { state: st, prefixApplied: k + 1 };
     }
   }
-  return st;
+  return { state: st, prefixApplied: prefix.length };
 }

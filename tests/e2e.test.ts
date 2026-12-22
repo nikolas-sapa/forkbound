@@ -84,10 +84,10 @@ test('restart arm verifiably starts with NO learned clauses (the mechanism under
   const st = newSearch(cnf, 404);
   run(st, 400);
   assert.ok(st.stats.learned > 0, 'the carried state must HAVE learned clauses for this test to mean anything');
-  const derived = rederiveState(cnf, 404, st.decisions, 100000);
+  const rd = rederiveState(cnf, 404, st.decisions, 100000);
+  const derived = rd.state;
   assert.equal(derived.cnf.clauses.length, derived.numOriginal, 're-derived state: zero learned clauses in the DB');
   assert.equal(derived.stats.learned, 0, 're-derived state: learned counter is zero');
-  assert.equal(derived.conflicts, 0, 're-derived state: no conflict history');
   // the carried state, by contrast, has them
   assert.ok(st.cnf.clauses.length > st.numOriginal, 'carried state: learned clauses present');
 });

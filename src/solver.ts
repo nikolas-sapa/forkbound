@@ -322,7 +322,7 @@ function decideVar(st: SearchState): number {
 }
 
 /** Analyze + learn + backjump for one conflict. */
-function resolveConflict(st: SearchState, conflictClauseId: number): void {
+export function resolveConflict(st: SearchState, conflictClauseId: number): void {
   const analysis = analyzeConflict(st, conflictClauseId);
   if (analysis === null) {
     st.status = 'unsat';

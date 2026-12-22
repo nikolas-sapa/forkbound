@@ -76,11 +76,17 @@ test('re-derivation from the prefix: same decisions, weaker propagation, NO lear
   const st = newSearch(cnf, 12);
   run(st, 9);
   assert.ok(st.decisions.length > 0, 'need a decision prefix');
-  const derived = rederiveState(cnf, 12, st.decisions, 10000);
-  assert.deepEqual(derived.decisions, st.decisions, 'same prefix => same forced decisions');
+  const rd = rederiveState(cnf, 12, st.decisions, 10000);
+  const derived = rd.state;
+  assert.ok(rd.prefixApplied >= Math.min(1, st.decisions.length), 'at least the first decision re-derives');
+  assert.deepEqual(derived.decisions.slice(0, rd.prefixApplied), st.decisions.slice(0, rd.prefixApplied), 'applied prefix matches');
   // CDCL asymmetry under test: the carried state's learned clauses make its
   // propagation stronger, so the re-derived assignment is a SUBSET (same
   // values where assigned, more unassigned vars).
+  // where BOTH the re-derived state and the original prefix position agree,
+  // values must match; the re-derived assignment may be a subset (weaker
+  // propagation) — the prefix may also be truncated at a conflict (the
+  // CDCL asymmetry under test)
   for (let v = 0; v < cnf.n; v++) {
     if (derived.assign[v] !== 0) {
       assert.equal(derived.assign[v], st.assign[v], `var ${v + 1} must agree where both assigned`);

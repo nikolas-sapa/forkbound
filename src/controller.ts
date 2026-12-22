@@ -249,6 +249,7 @@ function runUniverse(
   }
 
   let rederiveMs = 0;
+  let prefixApplied = node.prefix.length;
   let st: SearchState;
   if (mode === 'fork') {
     const frontierPath = join(dir, 'frontier', `${node.nodeId}.frontier.json`);
@@ -262,7 +263,9 @@ function runUniverse(
     st = deserializeState(readFileSync(frontierPath, 'utf8'), cnf);
   } else {
     const r0 = performance.now();
-    st = rederiveState(cnf, cfg.seed, node.prefix, cfg.maxSteps);
+    const rd = rederiveState(cnf, cfg.seed, node.prefix, cfg.maxSteps);
+    st = rd.state;
+    prefixApplied = rd.prefixApplied;
     rederiveMs = performance.now() - r0;
   }
 
@@ -291,6 +294,7 @@ function runUniverse(
     result = 'timeout';
   }
 
+  if (mode === 'restart') node = { ...node, prefix: node.prefix.slice(0, prefixApplied) };
   const receipt = baseReceipt(runId, mode, cfg, instanceSha256, branchId, node, sandboxId, startMs, endMs, wall, rederiveMs, 0, result);
   receipt.certificateSha256 = certificateSha256;
   receipt.verified = verified;

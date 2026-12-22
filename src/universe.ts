@@ -80,6 +80,7 @@ export function runUniverseCli(argv: string[]): number {
   const instanceSha256 = createHash('sha256').update(cnfText).digest('hex');
 
   let rederiveMs = 0;
+  let prefixApplied = 0;
   let st: SearchState;
   if (mode === 'fork') {
     const frontierPath = join(dir, 'frontier', `${nodeId}.frontier.json`);
@@ -100,7 +101,9 @@ export function runUniverseCli(argv: string[]): number {
       return 5;
     }
     const r0 = performance.now();
-    st = rederiveState(parseDimacs(cnfText), 0, prefix, maxSteps);
+    const rd = rederiveState(parseDimacs(cnfText), 0, prefix, maxSteps);
+    st = rd.state;
+    prefixApplied = rd.prefixApplied;
     rederiveMs = performance.now() - r0;
     if (st.cnf.clauses.length !== st.numOriginal || st.stats.learned !== 0) {
       console.error('restart universe invariant violated: learned clauses present after re-derivation');
@@ -108,7 +111,7 @@ export function runUniverseCli(argv: string[]): number {
     }
   }
 
-  const handoffDepth = st.decisions.length;
+  const handoffDepth = mode === 'restart' ? prefixApplied : st.decisions.length;
   const status = run(st, maxSteps);
   const endMs = Date.now();
   const wallMs = Math.round(performance.now() - t0);
@@ -146,7 +149,7 @@ export function runUniverseCli(argv: string[]): number {
     branchId,
     frontierNodeId: nodeId,
     frontierDepth: handoffDepth,
-    prefix: mode === 'restart' ? [...st.decisions] : JSON.parse(readFileSync(join(dir, 'frontier', `${nodeId}.frontier.json`), 'utf8')).prefix,
+    prefix: mode === 'restart' ? [...st.decisions].slice(0, prefixApplied) : JSON.parse(readFileSync(join(dir, 'frontier', `${nodeId}.frontier.json`), 'utf8')).prefix,
     sandboxId,
     startMs,
     endMs,
