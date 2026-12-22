@@ -98,8 +98,12 @@ async function main(): Promise<number> {
       return 0;
     }
     case 'universe': {
-      console.error('universe execution inside a real sandbox is a live-spike command; gated in src/boat.ts (never runs in this phase)');
-      return 3;
+      const { runUniverseCli } = await import('./universe.ts');
+      return runUniverseCli(process.argv.slice(3));
+    }
+    case 'parent': {
+      const { runParentCli } = await import('./parent.ts');
+      return runParentCli(process.argv.slice(3));
     }
     default:
       console.log(
