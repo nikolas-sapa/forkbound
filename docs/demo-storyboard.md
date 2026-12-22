@@ -1,22 +1,22 @@
 # forkbound demo — 20-second storyboard
 
-Purpose: one tight screen-capture video (≤20s) showing the fork tree racing and the independent checker verdict. Draft — nothing posted. Research body first; the internship ask is the end card only (per the 2026-12-17 decision).
+Purpose: one tight screen-capture video (≤20s) showing the fork tree racing and the independent checker verdict. Draft — nothing posted. Research body first; the internship ask is the end card only (per the 2026-12-17 decision). Updated 2026-12-22 to the LIVE run's actual outputs (the local-sim fallback note at the bottom is now moot — the live footage exists).
 
-Beats (5 shots, timed to the actual harness):
+Beats (5 shots, timed to the actual harness — live-run footage where noted):
 
 | # | time | shot | on screen | audio/caption line |
 |---|---|---|---|---|
-| 1 | 0:00–0:03 | the machine | terminal: `node src/cli.ts bench --instance … --width 8 --park-steps 16000` starting (CDCL, deep handoffs — learned clauses ride along); the frontier line appears | "one search. eight parked snapshots. one command." |
-| 2 | 0:03–0:08 | the fork tree | ASCII/tree render of the frontier: root node splitting, 8 branches lighting up one by one as universes claim nodes (`claims/f*.claim` appearing) | "the machine forks mid-search — every universe gets the full state, not a copy of a prompt." |
-| 3 | 0:08–0:13 | the race | receipts.jsonl lines streaming in live: `fork-u3 … result=unsat`, `fork-u0 … result=sat` — the winner stamped | "same seed, same bytes, every run. no LLM in the loop — the search is the search." |
-| 4 | 0:13–0:18 | the money shot | the checker run: `node src/cli.ts check … --sha256 …` → **`VERIFIED: all N clauses satisfied by M assigned variables`** — zoom/hit that line | "the certificate is checked by code that never saw the search. it says verified, or nothing counts." |
-| 5 | 0:18–0:20 | end card | cream background, fork glyph, one line: **"fork-mid-search, measured."** + small: repo link + small: **"open to research internships — DMs open"** | (silent) |
+| 1 | 0:00–0:03 | the machine | terminal: parent phase on the live n=150 instance (`sha256 3fab5523…` on screen); the 8-park manifest prints (learned 1,858→17,423, state 0.2→1.9 MB) | "one search. eight parked snapshots — learned clauses included." |
+| 2 | 0:03–0:08 | the fork tree | `boat list` going 1 → 9 (parent + 8 forks, all `small`); the 8 forks light up as each claims its park (`claims/fork-t{i}.claim`) | "the machine forks mid-search — every universe gets the full state, carried by the fork, not re-derived." |
+| 3 | 0:08–0:13 | the race + the twist | the 8 fork verdicts landing (`fork-u0 … verdict=sat verified=true wallMs=6350` …) — then the punchline split-screen: the restart arm's receipt line with `rederiveMs=4` | "all eight: same certificate, byte for byte. and the fresh ones that re-derived everything in 4 milliseconds? cheaper." |
+| 4 | 0:13–0:18 | the money shot | the independent checker, run locally on the pulled certificates: `node src/cli.ts check runs/live/instance.cnf <cert> --sha256 3fab5523…` → **verified** — 16/16 counter on screen | "the certificate is checked by code that never saw the search. it says verified, or nothing counts." |
+| 5 | 0:18–0:20 | end card | cream background, fork glyph, one line: **"fork-mid-search, measured. it lost — here's the boundary."** + small: repo link + small: **"open to research internships — DMs open"** | (silent) |
 
-Caption block (for the post, not the video): the one-line result + honest scope: "re-derivation turned out nearly free — the interesting part is why. harness open, receipts in the repo."
+Caption block (for the post, not the video): the one-line result + honest scope: "the carry saved up to 23% of the remaining search and still lost on the clock — fork overhead is seconds, re-derivation is milliseconds. the boundary is the finding. harness open, 16 receipts in the repo."
 
 Production notes:
 - the internship ask lives ONLY on the end card, never in the body copy or the hook (2026-12-17 decision)
-- capture the real harness, no mockups: `runs/` receipts are the actual artifacts
-- money shot is beat 4 — the VERIFIED line must be readable at 480p; render the checker output at ≥28pt equivalent
+- capture the real harness, no mockups: `runs/live/` receipts and the pulled certificates are the actual artifacts; beat 3's numbers come from runs/live/receipts.jsonl (simulated:false)
+- money shot is beat 4 — the VERIFIED line must be readable at 480p; render the checker output at ≥28pt equivalent; show the 16/16 count, not a single check
 - no music bed; keyboard/cursor sound only (matches the engineer-reporting voice)
-- if the live spike hasn't landed, this storyboard runs on the LOCAL sim unchanged — the shots are identical; note "local sim" on the end card only if posting before the live numbers exist
+- beat 3 honesty rule: the split-screen must show a REAL restart receipt line, not an invented one — u0's is `restart-u0 verdict=sat verified=true wallMs=6338 nodes=789160` with `rederiveMs=4`

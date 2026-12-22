@@ -81,6 +81,7 @@ export function runUniverseCli(argv: string[]): number {
 
   let rederiveMs = 0;
   let prefixApplied = 0;
+  let inputPrefix: number[] | null = null; // the prefix AS GIVEN (receipts must record the input, not post-run state)
   let st: SearchState;
   if (mode === 'fork') {
     const frontierPath = join(dir, 'frontier', `${nodeId}.frontier.json`);
@@ -96,6 +97,7 @@ export function runUniverseCli(argv: string[]): number {
       return 5;
     }
     const prefix = prefixEnv.split(',').map((s) => parseInt(s.trim(), 10));
+    inputPrefix = [...prefix];
     if (prefix.some((x) => !Number.isInteger(x) || x === 0)) {
       console.error('restart universe: bad FORKBOUND_PREFIX');
       return 5;
@@ -105,8 +107,13 @@ export function runUniverseCli(argv: string[]): number {
     st = rd.state;
     prefixApplied = rd.prefixApplied;
     rederiveMs = performance.now() - r0;
-    if (st.cnf.clauses.length !== st.numOriginal || st.stats.learned !== 0) {
-      console.error('restart universe invariant violated: learned clauses present after re-derivation');
+    // Invariant: the restart universe CARRIES no learned clauses. It may have
+    // learned at most ONE clause itself — from resolving a conflict hit while
+    // forcing the prefix (a CDCL prefix is only consistent together with the
+    // learned context; see DESIGN.md). Anything more means carried state
+    // leaked in.
+    if (st.stats.learned > 1 || (st.stats.learned === 1 && rd.prefixApplied === prefix.length)) {
+      console.error('restart universe invariant violated: carried learned clauses detected');
       return 6;
     }
   }
@@ -149,7 +156,11 @@ export function runUniverseCli(argv: string[]): number {
     branchId,
     frontierNodeId: nodeId,
     frontierDepth: handoffDepth,
-    prefix: mode === 'restart' ? [...st.decisions].slice(0, prefixApplied) : JSON.parse(readFileSync(join(dir, 'frontier', `${nodeId}.frontier.json`), 'utf8')).prefix,
+    // For restart, record the prefix AS GIVEN. (st.decisions after the run is
+    // the post-backjump decision stack — recording that here was a bug found
+    // in the 2026-12-22 live run: it made receipts look like the restart arm
+    // used different prefixes than the fork arm, when it did not.)
+    prefix: mode === 'restart' ? (inputPrefix ?? []) : JSON.parse(readFileSync(join(dir, 'frontier', `${nodeId}.frontier.json`), 'utf8')).prefix,
     sandboxId,
     startMs,
     endMs,

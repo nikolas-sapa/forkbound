@@ -109,9 +109,9 @@ Honest reading:
 
 Net: the honest local evidence says the fork-mid-search thesis is **at parity on derivable-plus-learnable search state** — the mechanism is real (tested), the advantage is not demonstrated. The live spike can only move this by measuring real fork latency; the artifact publishes whatever it measures.
 
-## 8. Live-spike design (NOT yet executed — gate below)
+## 8. Live-spike design and EXECUTED RESULT (2026-12-22)
 
-**Gate:** the Boat account is blocked (`subscription_required`). Nothing creates, starts, forks or resumes a sandbox until the subscription is active. The live driver (`src/boat.ts`) enforces this with `assertLiveGate()`: it throws unless `FORKBOUND_LIVE=1` **and** a read-only `boat limits` confirms the account. Tests never set the flag. Read-only `boat --help` / `boat limits` are the only Boat commands this phase may run.
+**Gate (was):** the Boat account is blocked (`subscription_required`). Nothing creates, starts, forks or resumes a sandbox until the subscription is active. The live driver (`src/boat.ts`) enforces this with `assertLiveGate()`: it throws unless `FORKBOUND_LIVE=1` **and** a read-only `boat limits` confirms the account. Tests never set the flag. **The gate was lifted on 2026-12-22** (gifted `box_20` plan, `canStart:true`) and the spike below was executed the same day.
 
 ### Run matrix on the $20 plan (numbers from docs.boat.dev/limits and /machines)
 
@@ -136,15 +136,57 @@ Pacing rules encoded in `planRunMatrix()` (pure, unit-tested): at most 8 forks/w
 
 ### Live-spike checklist
 
-1. [ ] Subscription active; `boat limits` read-only shows account OK and `small` available (`machineTypes`).
-2. [ ] `boat billing extra-starts fail` — overrun protection before any starts.
-3. [ ] Calibration: single sandbox, n ∈ {100, 150, 200, 300}, α ∈ {4.1, 4.2}, pick (n, α, seed) where parent search takes ≥ 60 s and neither arm times out; record instance sha.
-4. [ ] Run matrix above (ARM-FORK), pacing per `planRunMatrix`, TTL 1800, concurrency ≤ 8.
-5. [ ] Run ARM-RESTART with the same instance/seed/width.
-6. [ ] Verify every certificate with `node src/cli.ts check` (standalone checker) on the LOCAL machine, not just in-sandbox.
-7. [ ] Emit `receipts.jsonl` (`simulated: false`), compute wall-clock/VM-seconds/state-carry tax; only measured numbers get published.
-8. [ ] Kill criteria (any one triggers teardown): no verified certificate from either arm within TTL; fork overhead ≥ re-derivation time (thesis falsified — report the falsification); start-limit errors not resolvable by pacing; any sandbox billing anomaly.
-9. [ ] Tear down all sandboxes; `boat limits` to confirm zero concurrency.
+1. [x] 2026-12-22 — subscription active; `boat limits` showed `canStart:true`, `small` available, 12/60/200 starts.
+2. [x] 2026-12-22 — `boat billing extra-starts` mode `fail` confirmed before any starts (never triggered; `$0` extra-start spend all day).
+3. [x] 2026-12-22 — calibration in-sandbox: landed on **n=150, α=4.1, seed=2026**, instance sha256 `3fab552341110664a86a74d9ff817aebdc7b0c080c1e10c372e4f4c713d3a34d` — generated independently on the local M3 and inside the sandbox, **byte-identical (sha match)**; re-verified a third time locally after the run.
+4. [x] 2026-12-22 — ARM-FORK executed (see below).
+5. [x] 2026-12-22 — ARM-RESTART executed, with one protocol deviation (see notes).
+6. [x] 2026-12-22 — **all 16 certificates verified locally** by the standalone checker (`node src/cli.ts check runs/live/instance.cnf <cert> --sha256 3fab5523…`): 16 pass, 0 fail.
+7. [x] 2026-12-22 — `runs/live/receipts.jsonl` written (16 records, `simulated:false`); analysis below.
+8. [x] 2026-12-22 — kill criterion **TRIGGERED and reported as falsification** (see verdict).
+9. [x] 2026-12-22 — teardown: all 16 fork/restart sandboxes stopped and gone from `boat list`; parent `bx_jdeqz9kd` stopped explicitly; final `boat list` → 0 sandboxes.
+
+### What actually ran (2026-12-22, all times UTC, all machines `small` 2 vCPU / 4 GB)
+
+Setup: parent `bx_jdeqz9kd` ("fb-cal"); parent phase ~1 s: 8 parks `t0..t7` at 16k-step intervals of one CDCL trajectory (`parentSteps` 128,000), learned clauses 1,858→17,423, state bytes 210,869→1,865,520. Stop→wait: **3.77 s** from `boat stop` to `state=stopped` **and** `lastSnapshotStatus=completed` (the invariant from the B-1 spike; forking earlier risks the pre-stop snapshot).
+
+**ARM-FORK** — 8 forks (`bx_hy3pqbde…bx_9g98ka3c`), `--ttl 1800`, `FORKBOUND_BRANCH_INDEX=i`; each resumed its park **from its own disk** (carried state, `rederiveMs=0`): 8/8 `sat`, 8/8 self-verified, 8/8 verified locally by the standalone checker.
+
+**Fork fidelity (the cleanest positive result):** the parks are checkpoints of one deterministic trajectory, and every fork's arithmetic is exact to the node — total nodes 755,551 in all 8 = `offset_i + remaining_i` (t0: 15,290 + 740,261; t7: 120,835 + 634,716; the difference 105,545 is exactly the work between the two parks). Eight physical machines resumed eight different mid-search states and converged to the **byte-identical certificate** (sha256 `209e91b8…`). Fork+resume on Boat reproduced the parent's computation exactly.
+
+**ARM-RESTART** — as designed (8 fresh sandboxes) it failed operationally: `runs/` is gitignored so `boat push` shipped no instance (ENOENT ×8, auto-stopped; create+push for 8 measured **12.5 s**). Recovered with **0 extra starts** by running the 8 universes sequentially inside the parent box: 7/8 first pass; `u6` hit a conflict at prefix depth 38 (reproduced locally: a CDCL prefix is only consistent together with its learned context — `rederiveState` now resolves such conflicts best-effort and reports `prefixApplied`), rerun → `sat`, verified, 5,726 ms. 8/8 certificates verified locally. The restart universes verifiably start with an empty learned DB (invariant in `src/universe.ts`; t0 replay check: `prefixApplied` 30/30, `learned=0`).
+
+### The matched measurement (same instance, same 8 parks; restart re-derives the same decision prefixes)
+
+| park | nodes@park | learned@park | FORK: remaining nodes / ms | RESTART: nodes / ms | node saving | wall Δ (restart−fork) |
+|---|---|---|---|---|---|---|
+| t0 | 15,290 | 1,858 | 740,261 / 6,350 | 789,160 / 6,334 | 6.2% | −16 ms |
+| t1 | 30,352 | 4,235 | 725,199 / 10,600 | 814,163 / 8,347 | 10.9% | −2,253 ms |
+| t2 | 45,536 | 6,257 | 710,015 / 9,360 | 781,814 / 6,613 | 9.2% | −2,747 ms |
+| t3 | 60,641 | 8,463 | 694,910 / 6,532 | 749,982 / 5,071 | 7.3% | −1,461 ms |
+| t4 | 75,814 | 10,474 | 679,737 / 11,403 | 788,861 / 6,200 | 13.8% | −5,203 ms |
+| t5 | 90,881 | 12,670 | 664,670 / 5,257 | 858,986 / 7,245 | 22.6% | +1,988 ms |
+| t6 | 105,777 | 15,224 | 649,774 / 3,648 | 801,421 / 5,723 | 18.9% | +2,075 ms |
+| t7 | 120,835 | 17,423 | 634,716 / 3,610 | 730,328 / 4,518 | 13.1% | +908 ms |
+| **Σ** | | | **56,760 ms** | **50,051 ms** | **6–23% fewer nodes** | **fork arm slower** |
+
+("FORK: remaining nodes" = receipt total minus the parent's progress at the park, i.e. the work the fork universe itself did; fork `rederiveMs=0` by construction, restart `rederiveMs` 1–4 ms. Per-park wall deltas are single-run samples on different physical machines — noisy, sign-mixed; the node counts are exact.)
+
+### Verdict (measured, 2026-12-22)
+
+**Falsified at this scale, as the kill criterion anticipated:** carrying the learned-clause DB through a fork saves **6.2–22.6% of the remaining search nodes** (positive at all 8 parks, growing with the carried DB), but that saving is worth **≈0.3–2 s** of compute per universe at n=150 — while the fork path pays **seconds** of orchestration overhead (stop→snapshot-complete wait 3.77 s, fork creation/pacing, ready polling) against the restart path's **1–4 ms** re-derivation and ~1.6 s/box create+push. Total compute-seconds actually favor restart (50.1 s vs 56.8 s — the fork arm's per-box times are noisier and include deserializing up to 1.9 MB of state JSON). **Fork-mid-search does not beat checkpoint-restart on wall-clock for CDCL solver state on Boat at this problem scale.**
+
+The boundary condition is now measured, not assumed: the carried state must save **more compute than ~seconds of fork turnaround** — i.e. much longer remaining search per fork (hours, not seconds), much larger learned databases, or state that cannot be re-derived by re-running the search at all. That last category is exactly what Boat's agent conversations (docs.boat.dev/integrated-agents/conversations) contain and what a solver's state lacks: for them, re-derivation is not merely slow but impossible, which is where fork-at-decision-point should win. That boundary — measured here for solver state, argued from the docs for agent state — is the artifact's finding.
+
+### Protocol notes (honest record; each cost us something)
+
+1. **Parks are checkpoints of one trajectory, not sibling branches.** `buildFrontierTrajectory` parks 8 states along a single search path, so the fork arm measured 8 resumes of the *same* computation at different offsets — the identical totals are a resume-exactness proof and the fork-overhead measurement is valid, but "8 universes exploring 8 different frontiers in parallel" is **not** what ran. A sibling-branch frontier (W=8 genuinely different branches) is the obvious follow-up and is not yet measured on Boat.
+2. **Restart receipts mislabeled `prefix`.** The restart receipts' `prefix` field recorded the post-run (post-backjump) decision stack, not the input prefix — found during analysis because it made the arms look unmatched. The input prefixes were correct (verified by replaying `rederiveState` on the park prefixes: full application, zero learned clauses). Fixed in `src/universe.ts` (receipts now record the input); the collected receipts retain the old field, and `frontierDepth` there means `prefixApplied`.
+3. **Exec-window anomaly.** The fork-arm exec driver started before the await-idle loop logged readiness, so the orchestrator's end-to-end wall number for the fork arm is not clean; we stand behind the per-component numbers above, not a single end-to-end fork-arm wall figure. Sandbox clocks and the local clock also disagree; no cross-clock arithmetic is used.
+4. **`boat snapshot tree` returns 500** (reproduced 3×, both sandbox and snapshot ids). Documented, not relied on; `snapshot pull` works and is what we used.
+5. **`boat push` ships git-tracked files only**; `runs/` is gitignored, so instances/frontier states must be generated in-sandbox (or force-added) — this is what broke the first restart attempt.
+
+Cost of the whole spike: **22 starts** (of the 25 self-imposed budget; `boat limits` day counter 22/200 at close), ~2,530 s of compute credits, **$0 extra-start spend**, wallet $19.97 after.
 
 ## 9. Determinism and honesty invariants
 
