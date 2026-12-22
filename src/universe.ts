@@ -24,13 +24,14 @@
  * sandbox lifecycle. It is gated on FORKBOUND_ROLE so it cannot run by
  * accident, but it spends nothing by itself.
  */
-import { mkdirSync, writeFileSync, existsSync, readFileSync, openSync, closeSync, hostname } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, readFileSync, openSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseDimacs } from '../cnf.ts';
-import { run, type SearchState } from '../solver.ts';
-import { deserializeState, rederiveState } from '../state.ts';
-import { checkCertificate } from '../checker.ts';
-import type { RunReceipt } from '../receipts.ts';
+import { hostname } from 'node:os';
+import { parseDimacs } from './cnf.ts';
+import { run, type SearchState } from './solver.ts';
+import { deserializeState, rederiveState } from './state.ts';
+import { checkCertificate } from './checker.ts';
+import type { RunReceipt } from './receipts.ts';
 import { createHash } from 'node:crypto';
 
 export function runUniverseCli(argv: string[]): number {
