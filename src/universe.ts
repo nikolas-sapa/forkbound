@@ -64,8 +64,9 @@ export function runUniverseCli(argv: string[]): number {
   mkdirSync(join(dir, 'results'), { recursive: true });
   mkdirSync(join(dir, 'claims'), { recursive: true });
 
-  // atomic claim (race protocol)
-  const claimPath = join(dir, 'claims', `${nodeId}.claim`);
+  // atomic claim (race protocol); namespaced by mode so a fork universe and
+  // a restart universe parked on the same disk (tests, dry runs) don't collide
+  const claimPath = join(dir, 'claims', `${mode}-${nodeId}.claim`);
   try {
     const fd = openSync(claimPath, 'wx');
     writeFileSync(fd, `${sandboxId} ${new Date().toISOString()}`);
