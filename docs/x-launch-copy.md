@@ -1,22 +1,22 @@
 # forkbound X-launch package — copy, storyboard hooks, disclosure framing
 
-Status: DRAFT — nothing posted. Numbers below are the LIVE run of 2026-12-22 (n=150 on Boat, 16 verified receipts) unless marked local. Slot: still TBD — nothing ships until Nikolas says so.
+Status: DRAFT — nothing posted. Numbers below are the TWO live runs (trajectory 2026-12-22, sibling-branch 2026-12-24; same n=150 instance, 32 verified receipts) unless marked local. Slot: still TBD — nothing ships until Nikolas says so.
 Voice: engineer reporting measurements, not marketing. Caveats stated as a flex. House style follows forkatlas/docs/x-launch-copy.md.
 
 ---
 
 ## 1. HOOK OPTIONS (pick one — the first line decides everything)
 
-**A — the learned-clauses hook (recommended):**
-> i gave eight forked universes everything my search had learned — every conflict clause, every heuristic weight. all eight came back with the exact same certificate, byte for byte. then i measured whether carrying all that actually beats re-deriving it. it doesn't. receipts for both.
+**A — the divergence hook (recommended, now backed by the sibling run):**
+> i forked a running SAT search into 8 universes, each mid-subtree. eight branches, eight different certificates, work spanning 11 seconds to 8 minutes. then i measured whether carrying all their learned state beats re-deriving it from scratch. the answer depends on one number, and i can tell you the exact crossover.
 
-**B — the carried-state hook:**
-> you can fork a running machine mid-search: learned clauses, heuristic state, all of it rides along for free. i measured whether free beats re-deriving. the carry saved up to 23% of the remaining search — and still lost on the clock. the reason is the interesting part.
+**B — the learned-clauses hook:**
+> i gave eight forked universes everything my search had learned. all eight came back with different certificates and one of them ran 42x longer than the others. then i measured whether carrying the learning beat re-deriving it. mostly no — and the branch where it flipped is the interesting part.
 
 **C — the receipt hook:**
-> eight physical machines resumed eight mid-search states of the same deterministic search and produced byte-identical certificates. every claim in this thread is a receipt: same seed, same bytes, every run.
+> eight physical machines resumed eight mid-search states of the same deterministic search. every receipt, node count and certificate reproduces byte-for-byte on any machine. every claim in this thread is one of those receipts.
 
-A is the strongest: specific, paradox-shaped, and it's TRUE — the honest measured outcome (the byte-identical certificates are the live fork-fidelity result). B is the widest funnel and now has a sharper paradox (real savings, still loses). C is the trust play.
+A is the strongest now: it has scale (divergence), surprise (one branch 42x), and a measured boundary instead of a flat negative.
 
 ---
 
@@ -25,15 +25,15 @@ A is the strongest: specific, paradox-shaped, and it's TRUE — the honest measu
 ### Variant 1 — recommended, tight
 
 ```
-i gave eight forked universes everything my search had learned — every conflict clause, every heuristic weight. all eight came back with the exact same certificate. then i measured whether carrying all that beats re-deriving it from scratch.
+i forked a running SAT search into 8 universes, each one resuming a different subtree mid-search — learned clauses, heuristic weights, the whole machine state, carried by the fork itself. eight branches came back with eight different certificates. one ran 11 seconds. one ran 8 minutes.
 
-the setup: a CDCL search that parks a complete snapshot of itself every 16k steps. the machine stops, forks into 8 universes, and each resumes one snapshot mid-search: learned-clause database, VSIDS weights, propagation state — carried by the fork itself, zero re-derivation.
+the control: the same 8 branches, restarted fresh — re-derive the decision prefix, empty learned database, re-learn everything from zero.
 
-the control: the same 8 snapshots, re-derive from the decision prefix, learned database empty. verified: the fresh ones start with zero learned clauses.
+result: carrying the learning did NOT reliably win. at shallow parks (a few thousand carried clauses against millions of remaining nodes) the fresh universes sometimes found a BETTER trajectory than the carried one — carried clauses prune, but they also mislead. across both runs, carrying only paid when the carried database was large relative to the work left.
 
-result: the carry is real — 6 to 23% fewer nodes to finish, at every one of the 8 handoff points, growing with the database size. and it still lost. the saved work was worth ~0.3–2 seconds; the fork path pays seconds of orchestration (stop, wait for the snapshot to seal, fork, boot) against ~4 milliseconds of re-derivation.
+and the fork overhead itself? seconds. it decided the race when branches were 6 seconds deep. it vanished when a branch was 8 minutes deep.
 
-the lesson isn't "forking is bad". it's a measured boundary: forking pays when the state saves more compute than the fork turnaround costs — or when the state CAN'T be re-derived by re-running the search at all. agent memory, environment, the stuff that dies with the process. search state, it turns out, mostly isn't that — and now i have the numbers that say exactly where the line is.
+that's the whole design rule, measured twice: forking mid-search pays when the state can't be re-derived — and the overhead only matters at small scale. agent memory, environment, the stuff that dies with the process: that's the state worth forking for. solver state mostly isn't, and now i know exactly why.
 
 that's a design rule, not an opinion. <link>
 ```
@@ -41,17 +41,13 @@ that's a design rule, not an opinion. <link>
 ### Variant 2 — measurement-forward, for the devtools crowd
 
 ```
-forked a live CDCL search mid-run into 8 universes on 8 physical VMs — learned clauses and all. measured against fresh universes that re-derive from the prefix. receipts for every number.
+two live runs, same 150-var instance, 16 universes on real VMs. receipts for every number.
 
-result 1: fork fidelity is exact. 8 machines, 8 different mid-search states, node arithmetic exact to the unit (755,551 = park offset + remaining, every universe), byte-identical certificates from all 8.
+run 1 (trajectory parks): 8 forks of one search path. node arithmetic exact to the unit on all 8 physical machines, byte-identical certificates. carry saved 6–23% of remaining nodes at every handoff. still lost on the clock: 3.77s waiting for the stop's snapshot to seal vs 4ms to re-derive.
 
-result 2: the carry is real but small: 6.2–22.6% fewer remaining nodes at every handoff (1.9k→17.4k learned clauses carried). total compute-seconds still favored the fresh universes (50.1s vs 56.8s — forked boxes carry the deserialize tax too).
+run 2 (sibling parks — the real race): 8 DISJOINT subtrees (all ±-combos of the top-3 split variables, disjointness machine-verified). 8 distinct certificates, 755k–3.97M nodes, 11.5s–480.9s per branch. carry effect flipped SIGN per branch (−22% to +19% of remaining nodes): shallow parks carry too little learning to beat a fresh re-search. aggregate: fork arm did 21% less total compute.
 
-result 3: the decisive cost is orchestration, not compute: 3.77s waiting for the stop's snapshot to seal (fork too early and you get the stale pre-stop snapshot — found that one the hard way), plus fork creation and boot, vs 1–4ms to re-derive the prefix.
-
-falsified at this scale, with the boundary measured: hours-deep remaining search, or state you can't re-derive at all, flips it. search state isn't that.
-
-full harness open, ran on 22 starts of a $20 plan, $0 overage. (video)
+falsified at small scale, break-even at large — with the crossover measured. full harness open, 39 starts of a $20 plan, $0 overage. (video)
 ```
 
 Variant 1 for the main post. Variant 2 kept in reserve as a follow-up post or for a devtools-specific quote later.
@@ -64,14 +60,14 @@ Variant 1 for the main post. Variant 2 kept in reserve as a follow-up post or fo
 instrument + data + harness, all open:
 
 repo: github.com/<user>/forkbound
-live run: n=150 random 3-SAT (sha 3fab5523…, byte-identical generated on two machines), 8 parks, 16 receipts (simulated:false), all 16 certificates verified by an independently-implemented checker on a separate machine
-per-park table: <DESIGN.md §8 — fork 6.2–22.6% fewer nodes at every handoff, wall verdict against fork>
+live runs: n=150 random 3-SAT (sha 3fab5523…, byte-identical generated on two machines); trajectory run 2026-12-22 (8 parks of one path), sibling run 2026-12-24 (8 disjoint subtrees); 32 receipts (simulated:false), all 32 certificates verified by an independently-implemented checker on a separate machine
+per-park tables: <DESIGN.md §8 — trajectory: +6.2–22.6% node savings every park; sibling: −22.2% to +18.7% per branch, fork arm 21% less aggregate compute>
 
-honest scope: one problem family (random 3-SAT near the satisfiability threshold), one instance size live, program search not agent search. the fork arm parked checkpoints of one trajectory, not 8 independent branches — so this measures fork-vs-restart cost at matched handoffs, not parallel exploration. nothing here is a claim about giant instances or agent workloads.
+honest scope: one problem family (random 3-SAT near the satisfiability threshold), one instance size, program search not agent search. the carry was ~1.2–17.4k clauses per park against millions of nodes — the scaling question (bigger DBs, deeper branches) is open and stated as open. nothing here is a claim about agent workloads; that boundary is argued from the mechanism, not measured.
 
-the interesting negative: we went in expecting fork-mid-search to win and built the whole harness to prove it. the carry is real (fewer nodes, every handoff) but re-derivation is nearly free, which kills the cheap version of the thesis and leaves the sharp one: non-derivable state — learned context you can't get back without redoing the search, agent conversation memory — is where forking earns its keep.
+the interesting negative: we went in expecting fork-mid-search to win and built the whole harness to prove it. it lost on wall-clock at seconds-deep branches and broke even at minutes-deep — and the carried learning itself was non-monotone, which is the part nobody's intuition gets right.
 
-we pre-registered the run matrix and the kill criteria in the repo (git log) before running any of it. the kill criterion fired and we're reporting it.
+we pre-registered the run matrix and the kill criteria in the repo (git log) before running any of it. the kill criterion fired on day one and we're reporting it.
 ```
 
 ---

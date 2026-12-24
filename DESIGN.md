@@ -180,13 +180,44 @@ The boundary condition is now measured, not assumed: the carried state must save
 
 ### Protocol notes (honest record; each cost us something)
 
-1. **Parks are checkpoints of one trajectory, not sibling branches.** `buildFrontierTrajectory` parks 8 states along a single search path, so the fork arm measured 8 resumes of the *same* computation at different offsets — the identical totals are a resume-exactness proof and the fork-overhead measurement is valid, but "8 universes exploring 8 different frontiers in parallel" is **not** what ran. A sibling-branch frontier (W=8 genuinely different branches) is the obvious follow-up and is not yet measured on Boat.
+1. **Parks are checkpoints of one trajectory, not sibling branches.** `buildFrontierTrajectory` parks 8 states along a single search path, so the fork arm measured 8 resumes of the *same* computation at different offsets — the identical totals are a resume-exactness proof and the fork-overhead measurement is valid, but "8 universes exploring 8 different frontiers in parallel" is **not** what ran. *(Measured 2026-12-24: see the sibling-branch run below.)*
 2. **Restart receipts mislabeled `prefix`.** The restart receipts' `prefix` field recorded the post-run (post-backjump) decision stack, not the input prefix — found during analysis because it made the arms look unmatched. The input prefixes were correct (verified by replaying `rederiveState` on the park prefixes: full application, zero learned clauses). Fixed in `src/universe.ts` (receipts now record the input); the collected receipts retain the old field, and `frontierDepth` there means `prefixApplied`.
 3. **Exec-window anomaly.** The fork-arm exec driver started before the await-idle loop logged readiness, so the orchestrator's end-to-end wall number for the fork arm is not clean; we stand behind the per-component numbers above, not a single end-to-end fork-arm wall figure. Sandbox clocks and the local clock also disagree; no cross-clock arithmetic is used.
 4. **`boat snapshot tree` returns 500** (reproduced 3×, both sandbox and snapshot ids). Documented, not relied on; `snapshot pull` works and is what we used.
 5. **`boat push` ships git-tracked files only**; `runs/` is gitignored, so instances/frontier states must be generated in-sandbox (or force-added) — this is what broke the first restart attempt.
 
 Cost of the whole spike: **22 starts** (of the 25 self-imposed budget; `boat limits` day counter 22/200 at close), ~2,530 s of compute credits, **$0 extra-start spend**, wallet $19.97 after.
+
+### Sibling-branch run — 2026-12-24 (the design upgrade: 8 genuinely divergent subtrees)
+
+The trajectory run proved resume-exactness but its parks were checkpoints of ONE search path (note 1 above). This run measures the original design: **8 sibling branches exploring disjoint subtrees.**
+
+Implementation (`splitAtDecision` in `src/solver.ts`, `parent --sibling` in `src/parent.ts`): grow a BFS frontier by splitting the engine's own VSIDS choice **both ways** until W=8 states (8 branches = all ±-combinations of the top-3 split variables), verify pairwise disjointness on assigned variables, then deepen each branch 16k steps so every park carries its own independently-grown learned DB (1,204–1,858 clauses each), then park. Parks byte-identical across machines (local dry run vs in-sandbox: same depths, learned counts, byte sizes — determinism again). 3 new tests (44 total): disjoint+round-trip, byte-determinism, divergence.
+
+Run: same instance (sha `3fab5523…`); parent `bx_msf6tbeq`; stop→snapshot-completed **~27 s** (slower than the trajectory run's 3.77 s — parks written seconds before stop; the stop→completed wait is not constant, budget for it); forks ×8 at 14:22:31–35; **ARM-FORK all 8 → sat, verified**; **ARM-RESTART** = 8 fresh sandboxes, create+push+exec each (the runs/-not-pushed gotcha fixed: `instance.cnf` is now git-tracked, so `boat push` ships it), all 8 → sat, verified. **All 16 certificates verified locally by the standalone checker (16 pass, 0 fail).**
+
+| park | split sign (vars 1,2,3) | learned@park | FORK remaining nodes / ms | RESTART nodes / ms | node saving |
+|---|---|---|---|---|---|
+| t0 | +,+,+ | 1,739 | 2,189,891 / 126,143 | 2,077,360 / 90,584 | −5.4% |
+| t1 | +,+,− | 1,598 | 978,957 / 20,602 | 1,017,681 / 18,095 | +3.8% |
+| t2 | +,−,+ | 1,218 | 2,383,719 / 207,572 | 2,931,513 / 284,786 | +18.7% |
+| t3 | +,−,− | 1,204 | 1,177,578 / 37,675 | 963,799 / 13,166 | −22.2% |
+| t4 | −,+,+ | 1,595 | 2,572,678 / 214,641 | 2,568,438 / 159,485 | −0.2% |
+| t5 | −,+,− | 1,534 | 3,959,119 / 480,922 | 3,929,342 / 653,977 | −0.8% |
+| t6 | −,−,+ | 1,729 | 2,536,474 / 57,799 | 2,592,026 / 235,260 | +2.1% |
+| t7 | −,−,− | 1,858 | 740,258 / 11,512 | 690,835 / 5,099 | −7.2% |
+| **Σ** | | | **1,156,866 ms** | **1,460,452 ms** | mixed |
+
+**What the sibling run changes:**
+
+1. **Diversity: proven, not assumed.** 8 branches → **8 distinct certificates** (the trajectory run's 8 were one certificate), fork-universe work spans **755,551–3,974,553 nodes and 11.5–480.9 s wall**. The race is real.
+2. **The carry effect is NOT monotone on divergent subtrees.** Node savings flip sign per branch (+18.7% to −22.2%): with only ~1.2–1.9k carried clauses (16k-step parks) against 1–4M-node subtrees, the restart's re-search sometimes finds a *better* trajectory than the carried one — early learned clauses can mislead as easily as they prune. Aggregate compute-seconds still favor fork by ~21% (1.157 Ms vs 1.460 Ms), but this is one sample per branch, sign-mixed. Honest statement: **carry benefit scales with carried-DB size relative to remaining work; at shallow parks it is noise.** (The trajectory run carried up to 17.4k clauses and showed consistent +6–23% node savings — consistent with this scaling story.)
+3. **Fork overhead amortizes as branches deepen.** With a 480 s branch dominating the race, the fork path's ~27 s stop-wait + seconds of fork creation becomes marginal; fork-arm and restart-arm wall for the whole W=8 race are comparable (fork ≈ stop 14:21:11 → last fork verdict ~14:30 ≈ 9.3 min; restart ≈ creates 14:29:52 → r5 verdict ≈ 14:47 ≈ 17 min, inflated by an operator error — see below). The boundary condition from the trajectory run (overhead vs carry) is a *ratio* that shifts with branch depth: seconds of overhead matter at 6-second branches, vanish at 500-second ones.
+4. **Operator error, recorded:** I stopped restart box r5 mid-exec (mistook an `idle` poll for completion while its exec was still buffered); resumed it and re-ran the universe (sat, verified, 653,977 ms — inflated relative to siblings by the resume/mid-run conditions). Cost: 1 extra start. Lesson encoded: a box going `idle` while `boat exec` is pending means the exec ENDED, but verify the verdict line before stopping anything.
+
+Budget: **17 starts counted by `boat limits`** (1 parent + 8 forks + 8 restarts; the two r5 resumes did not increment the day counter), wallet $19.95 after, $0 extra-start spend, max concurrency 9 observed for <1 min (8 forks + finishing parent — plan limit 100, self-cap 8… the parent was already `stopped` at fork time, so the observed steady-state concurrency was 8). Teardown: `boat list` → **0 sandboxes**.
+
+**Updated verdict sentence:** fork-mid-search loses on wall-clock when branches are seconds-deep (trajectory run, measured) and breaks even at minutes-deep branches (sibling run, measured) — while the carried-state benefit itself stays modest and non-monotone at shallow parks. The mechanism is real (node arithmetic exact, diversity total, 16/16 certificates verified); the open question the artifact hands forward is the scaling of carry-value with carried-DB size and branch depth.
 
 ## 9. Determinism and honesty invariants
 
