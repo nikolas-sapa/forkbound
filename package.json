@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "A search that forks itself: backtracking search whose frontier nodes are full machine states, forked instead of re-derived.",
+  "license": "MIT",
   "engines": {
     "node": ">=20"
   },

@@ -1,5 +1,7 @@
 # forkbound
 
+[![CI](https://github.com/nikolas-sapa/forkbound/actions/workflows/ci.yml/badge.svg)](https://github.com/nikolas-sapa/forkbound/actions/workflows/ci.yml)
+
 **A search that forks itself.** A CDCL SAT search whose mid-search states are complete, disk-resumable machine states — and a measurement of what forking the whole sandbox (learned clauses, VSIDS state and all) actually buys over re-deriving from the decision prefix. We ran it live on Boat. Honest answer: **the carry is real (6–23% fewer nodes, every park) but fork-mid-search loses on wall-clock at this scale — falsified, with numbers** — and the measured boundary condition is exactly where Boat's agent workloads live.
 
 ## The two arms
@@ -13,7 +15,7 @@ Verification is independent: the checker (`src/checker.ts`) shares zero code wit
 
 | claim | status | evidence |
 |---|---|---|
-| frontier machinery: serialize/resume/claims/races/receipts, learned DB round-trips | **measured, local** | 41 tests green; two W=8 dress rehearsals, 32 receipts, every certificate independently verified |
+| frontier machinery: serialize/resume/claims/races/receipts, learned DB round-trips | **measured, local** | 39 tests green; two W=8 dress rehearsals, 32 receipts, every certificate independently verified |
 | CDCL correctness | **measured, local** | 300-instance property test vs brute force (zero wrong verdicts, zero invalid models); 60 round-trip searches with identical verdict+model |
 | restart arm verifiably starts with zero learned clauses | **measured, local + live** | test-enforced locally; live t0 replay: prefix applied 30/30, learned=0 |
 | DPLL-era carry advantage | **measured: none** | rederive ≈ resume at every n (0.86–2.43×) → engine pivoted to CDCL |
@@ -44,7 +46,7 @@ Cost: 22 starts (of a 25 budget), ~2,530 compute-seconds, $0 extra-start spend, 
 ```sh
 npm install            # typescript + @types/node only (dev deps)
 npx tsc --noEmit       # typecheck
-npm test               # 41 tests, node:test, zero runtime deps
+npm test               # 39 tests, node:test, zero runtime deps
 node scripts/calibrate.ts   # reproduce the CDCL calibration table locally
 ```
 
