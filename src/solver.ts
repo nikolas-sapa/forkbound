@@ -398,6 +398,41 @@ export function cloneState(st: SearchState): SearchState {
   };
 }
 
+/**
+ * Split one open, fully-propagated state into two sibling states by deciding
+ * the VSIDS-chosen variable both ways. The two results explore DISJOINT
+ * subtrees: they disagree on the split variable, so no complete assignment
+ * extends both. This is the sibling-branch frontier primitive (DESIGN.md §8,
+ * sibling run): branching on the engine's own choice keeps the split
+ * deterministic and identical to what step() would have done for one polarity.
+ *
+ * Mirrors step()'s decision mechanics exactly (trailLim/decisions/stats/
+ * enqueue), then propagates each polarity immediately (conflicts resolved the
+ * way the search would) so the returned states have drained queues — the same
+ * shape the trajectory parks have and the round-trip tests cover.
+ */
+export function splitAtDecision(st: SearchState): [SearchState, SearchState] {
+  if (st.status !== 'open') throw new StateError('splitAtDecision: state not open');
+  const pending = propagate(st, st.trailLim.length);
+  if (pending >= 0) throw new StateError('splitAtDecision: state has an unresolved conflict');
+  if (st.trail.length === st.cnf.n) throw new StateError('splitAtDecision: state is already complete');
+  const v = decideVar(st);
+  const varNum = v + 1; // DIMACS 1-based
+  const out: [SearchState, SearchState] = [null as never, null as never];
+  [varNum, -varNum].forEach((lit, i) => {
+    const s2 = cloneState(st);
+    s2.trailLim.push(s2.trail.length);
+    s2.decisions.push(lit);
+    s2.stats.nodes++;
+    s2.stats.decisionsTaken++;
+    enqueue(s2, lit, s2.trailLim.length);
+    const c = propagate(s2, s2.trailLim.length);
+    if (c >= 0) resolveConflict(s2, c);
+    out[i] = s2;
+  });
+  return out;
+}
+
 /** Run until terminal or step budget exhausted. */
 export function run(st: SearchState, maxSteps: number): Status {
   let steps = 0;
