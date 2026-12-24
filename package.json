@@ -9,7 +9,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test tests/*.test.ts",
     "gen": "node src/cli.ts gen",
     "search": "node src/cli.ts search",
     "restart": "node src/cli.ts restart",
